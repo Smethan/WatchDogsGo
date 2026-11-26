@@ -12,6 +12,8 @@ import tempfile
 import threading
 
 from .config import WPASEC_URL, WPASEC_DL_URL, WPASEC_KEY
+from .handshake_files import (
+    handshake_dirs, is_nested_capture, iter_handshake_files)
 
 log = logging.getLogger(__name__)
 
@@ -135,8 +137,12 @@ def upload_wpasec(capture_path: Path) -> tuple[bool, str]:
 def _capture_candidates(loot_dir: Path) -> list[Path]:
     """Prefer each capture's PCAPNG twin; retain legacy PCAP-only files."""
     candidates: dict[tuple[Path, str], Path] = {}
-    for suffix in (".pcap", ".pcapng"):
-        for path in loot_dir.rglob(f"handshakes/*{suffix}"):
+    # Managed C5 jobs write below handshakes/<device>/<boot>/<job>/, so look
+    # at every depth, not only directly inside handshakes/.
+    for hs_dir in handshake_dirs(loot_dir):
+        for path in iter_handshake_files(hs_dir):
+            if path.suffix not in (".pcap", ".pcapng"):
+                continue
             key = (path.parent, path.stem)
             current = candidates.get(key)
             if current is None or path.suffix.lower() == ".pcapng":
@@ -174,6 +180,10 @@ def _capture_uploadable(path: Path) -> tuple[bool, str]:
 
     tool = shutil.which("hcxpcapngtool")
     if not tool:
+        if is_nested_capture(path):
+            # Raw passive sniff output has no legacy behaviour to preserve;
+            # do not send it to a third party without checking it first.
+            return False, "hcxpcapngtool is required to check managed captures"
         # Preserve legacy behavior on systems where the optional local
         # validator is unavailable; WPA-sec will perform its own validation.
         return True, ""

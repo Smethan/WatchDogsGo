@@ -1260,6 +1260,12 @@ class MultiDeviceRuntime:
                 if not path.exists():
                     with path.open('xb') as fh:
                         fh.write(artifact['hccapx'])
+                    convert = getattr(loot, 'generate_22000', None)
+                    if convert:
+                        try:
+                            convert(path)  # .22000 + loot counters, as for serial captures
+                        except Exception as exc:
+                            self.app.msg('[C5] .22000 conversion failed: '+str(exc)[:60], 8)
                 self._provenance(dict(source, kind='validated_exchange', observed_at=at,
                                       bssid=artifact['bssid'], station=artifact['station'],
                                       replay=artifact['replay'], path=str(path)))

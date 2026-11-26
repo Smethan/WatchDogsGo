@@ -31,6 +31,7 @@ from pathlib import Path
 from typing import List, Optional
 
 from .app_state import AppState, Network, SnifferAP, ProbeEntry
+from .handshake_files import iter_handshake_files, is_passive_evidence
 from .pcapng import rebase_boot_timestamps, validate_pcapng
 
 log = logging.getLogger(__name__)
@@ -464,7 +465,8 @@ class LootManager:
         if not hs_dir.is_dir():
             return
         try:
-            for f in hs_dir.iterdir():
+            # Recursive: managed C5 jobs write below handshakes/<dev>/<boot>/<job>/.
+            for f in iter_handshake_files(hs_dir):
                 if f.suffix == ".hccapx" and not f.with_suffix(".22000").exists():
                     self._try_generate_22000(f)
         except OSError:
@@ -483,9 +485,13 @@ class LootManager:
         hs_dir = session_path / "handshakes"
         if hs_dir.is_dir():
             try:
-                for f in hs_dir.iterdir():
+                # Managed C5 jobs write below handshakes/<dev>/<boot>/<job>/,
+                # so walk recursively.  Passive sniff output is evidence, not
+                # a handshake claim, and is left out of the pcap count.
+                for f in iter_handshake_files(hs_dir):
                     if f.suffix in (".pcap", ".pcapng"):
-                        counts["pcap"] += 1
+                        if not is_passive_evidence(f):
+                            counts["pcap"] += 1
                     elif f.suffix == ".hccapx":
                         counts["hccapx"] += 1
                     elif f.suffix == ".22000":
@@ -1273,6 +1279,12 @@ class LootManager:
     # ------------------------------------------------------------------
     # HC22000 generation
     # ------------------------------------------------------------------
+
+    def generate_22000(self, hccapx_path: Path) -> None:
+        """Convert a validated HCCAPX written outside this class (managed C5
+        jobs) and refresh the session counters."""
+        self._try_generate_22000(hccapx_path)
+        self.update_session_loot()
 
     def _try_generate_22000(self, hccapx_path: Path) -> None:
         """Generate a .22000 file from an HCCAPX if the handshake is complete."""
