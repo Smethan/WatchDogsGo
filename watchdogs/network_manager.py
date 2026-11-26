@@ -12,6 +12,60 @@ class NetworkManager:
     def __init__(self, state: AppState) -> None:
         self.state = state
 
+    # The firmware prints ``"%d","%s","%s","<MAC>","%d","%s","%d","%s"`` where
+    # the SSID and vendor have *already* passed through ``escape_csv_field``
+    # (wrapped in a second pair of quotes, with embedded quotes doubled, when
+    # they contain ``,`` ``"`` CR or LF).  That is not RFC 4180, so a CSV
+    # parser mangles it, and splitting on ``","`` lets an SSID such as
+    # ``","","11:22:33:44:55:66","1`` forge the BSSID and channel columns.
+    # Everything after the SSID/vendor is firmware-controlled and the BSSID
+    # has a fixed shape, so anchor the parse on the right and treat whatever
+    # lies between the index and the BSSID as the SSID and vendor.
+    _NETWORK_RE = re.compile(
+        r'^"(?P<index>[^",]*)","(?P<head>.*)","'
+        r'(?P<bssid>[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5})"'
+        r',"(?P<channel>[^",]*)","(?P<auth>[^",]*)"'
+        r',"(?P<rssi>[^",]*)","(?P<band>[^",]*)"'
+        r'(?:,"[^"]*")*$')
+
+    @staticmethod
+    def _unescape_field(raw: str) -> Optional[str]:
+        """Undo ``escape_csv_field``; ``None`` if ``raw`` is not its output."""
+        if raw.startswith('"'):
+            if len(raw) < 2 or not raw.endswith('"'):
+                return None
+            inner = raw[1:-1]
+            if '"' in inner.replace('""', ""):
+                return None
+            return inner.replace('""', '"')
+        if any(ch in raw for ch in '",\r\n'):
+            return None  # special characters are always quoted by the firmware
+        return raw
+
+    @classmethod
+    def _split_ssid_vendor(cls, head: str) -> Optional[tuple[str, str]]:
+        """Split ``<ssid>","<vendor>`` at the rightmost valid separator.
+
+        The vendor comes from a firmware table, so the separator that
+        belongs to the line is the last one; any ``","`` further left was
+        injected through the (attacker-controlled) SSID.
+        """
+        cuts: list[int] = []
+        pos = head.rfind('","')
+        while pos != -1:
+            cuts.append(pos)
+            pos = head.rfind('","', 0, pos + 2)  # include overlapping hits
+        if not cuts:
+            return None
+        for cut in cuts:
+            ssid = cls._unescape_field(head[:cut])
+            vendor = cls._unescape_field(head[cut + 3:])
+            if ssid is not None and vendor is not None:
+                return ssid, vendor
+        # Not firmware-escaped (older builds): best effort at the last cut.
+        cut = cuts[0]
+        return head[:cut].strip('"'), head[cut + 3:].strip('"')
+
     def parse_network_line(self, line: str) -> Optional[Network]:
         """Parse a CSV network line from ESP32 output.
 
@@ -20,22 +74,23 @@ class NetworkManager:
         """
         if not line.startswith('"'):
             return None
-        try:
-            parts = [p.strip('"') for p in line.split('","')]
-            if len(parts) < 8:
-                return None
-            return Network(
-                index=parts[0],
-                ssid=parts[1] if parts[1] else "<hidden>",
-                vendor=parts[2],
-                bssid=parts[3],
-                channel=parts[4],
-                auth=parts[5],
-                rssi=parts[6],
-                band=parts[7],
-            )
-        except Exception:
+        match = self._NETWORK_RE.match(line.rstrip("\r\n"))
+        if match is None:
             return None
+        split = self._split_ssid_vendor(match.group("head"))
+        if split is None:
+            return None
+        ssid, vendor = split
+        return Network(
+            index=match.group("index"),
+            ssid=ssid if ssid else "<hidden>",
+            vendor=vendor,
+            bssid=match.group("bssid"),
+            channel=match.group("channel"),
+            auth=match.group("auth"),
+            rssi=match.group("rssi"),
+            band=match.group("band"),
+        )
 
     def add_network(self, line: str) -> bool:
         """Parse line and append to state.networks. Returns True if added."""
