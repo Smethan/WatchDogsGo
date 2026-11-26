@@ -1464,6 +1464,12 @@ class WatchDogsGame(OtaMixin):
 
         self.msg("[SYS] ESP32 Watch Dogs", C_HACK_CYAN)
         self.msg("[SYS] TAB=menu  `=loot  SPACE=hack", C_DIM)
+        if getattr(self._whitelist, "load_error", ""):
+            self._term_add("[WARN] Whitelist problem:", raw=True)
+            _wl_text = self._whitelist.load_error
+            for _i in range(0, len(_wl_text), 60):
+                self._term_add("[WARN]  " + _wl_text[_i:_i + 60], raw=True)
+            self.msg("[WL] Whitelist problem - see terminal", C_ERROR)
 
         self._refresh_loot_points()
         self._loot_points_ts = time.time()
@@ -1568,6 +1574,14 @@ class WatchDogsGame(OtaMixin):
         bar_w = int((W - 60) * pct)
         pyxel.rect(30, bar_y, bar_w, 3, C_HACK_CYAN)
         pyxel.rectb(30, bar_y, W - 60, 3, C_DIM)
+
+    def _wl_check_saved(self) -> None:
+        """Tell the operator when a whitelist change did not reach disk."""
+        err = getattr(self._whitelist, "save_error", "")
+        if err:
+            self.msg("[WL] NOT SAVED - " + err[:36], C_ERROR)
+            self._term_add("[WARN] Whitelist change not saved: " + err,
+                           raw=True)
 
     def msg(self, text, color=C_TEXT):
         self.msgs.append((text, 180, color))
@@ -4960,6 +4974,7 @@ class WatchDogsGame(OtaMixin):
                                 f"[WL] Added: {name_val} "
                                 f"({self._wl_add_mac[-8:]})", raw=True)
                             self.msg("[WL] Entry added", C_SUCCESS)
+                            self._wl_check_saved()
                         else:
                             self.msg("[WL] MAC already exists", C_WARNING)
                     self._wl_add_step = ""
@@ -10492,6 +10507,7 @@ class WatchDogsGame(OtaMixin):
                         f"[WL] Added: {it['name']} ({it['mac'][-8:]})",
                         raw=True)
                     self.msg("[WL] Entry added", C_SUCCESS)
+                    self._wl_check_saved()
                     self._wl_refresh_scan_list()
                 else:
                     self.msg("[WL] MAC already exists", C_WARNING)
@@ -10528,6 +10544,7 @@ class WatchDogsGame(OtaMixin):
             self._whitelist.remove(self._wl_sel)
             self._term_add(f"[WL] Removed: {e.name} ({e.mac[-8:]})", raw=True)
             self.msg("[WL] Entry removed", C_WARNING)
+            self._wl_check_saved()
             if self._wl_sel >= self._whitelist.count:
                 self._wl_sel = max(0, self._whitelist.count - 1)
         if pyxel.btnp(pyxel.KEY_ESCAPE):
