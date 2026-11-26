@@ -9,6 +9,7 @@ Controls:
   PgUp/PgDn (Fn+U / Fn+K on uConsole) — scroll terminal
 """
 
+import logging
 import math
 import os
 import random
@@ -85,6 +86,8 @@ from .watch_manager import WatchManager
 from .flipper_manager import FlipperManager
 from .portals import get_all_portals, upload_html_to_esp32
 from . import upload_manager
+
+log = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
 # Constants
